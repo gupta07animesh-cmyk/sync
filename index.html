@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SyncStream — Watch Together</title>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <style>
+    :root {
+      --bg: #0b0f19;
+      --card: #131a2a;
+      --border: #1e293b;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      margin: 0;
+      padding: 20px;
+    }
+    header {
+      max-width: 1200px;
+      margin: 0 auto 20px auto;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .brand { font-size: 20px; font-weight: 700; letter-spacing: -0.5px; }
+    .brand span { color: var(--primary); }
+    .badge {
+      background: var(--card);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .container {
+      max-width: 1200px;
+      margin: auto;
+      display: grid;
+      grid-template-columns: 2.2fr 1fr;
+      gap: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      padding: 18px;
+      border-radius: 14px;
+      display: flex;
+      flex-direction: column;
+    }
+    .controls {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    video {
+      width: 100%;
+      border-radius: 10px;
+      background: #000;
+      max-height: 560px;
+      aspect-ratio: 16 / 9;
+    }
+    button, input[type="text"] {
+      padding: 10px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      font-size: 14px;
+    }
+    button {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: white;
+      cursor: pointer;
+      font-weight: 600;
+      transition: background 0.15s;
+    }
+    button:hover { background: var(--primary-hover); }
+    button.secondary {
+      background: #1e293b;
+      border-color: #334155;
+    }
+    button.secondary:hover { background: #334155; }
+    input[type="file"] {
+      background: #1e293b;
+      color: var(--text);
+      padding: 8px 12px;
+      border-radius: 8px;
+      border: 1px solid #334155;
+      font-size: 13px;
+      max-width: 250px;
+    }
+    input[type="text"] {
+      background: #0f172a;
+      color: var(--text);
+      width: 100%;
+    }
+    .status-bar {
+      margin-top: 10px;
+      font-size: 13px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    #chat-box {
+      flex: 1;
+      min-height: 380px;
+      max-height: 460px;
+      overflow-y: auto;
+      background: #0f172a;
+      border: 1px solid var(--border);
+      padding: 12px;
+      border-radius: 10px;
+      margin-bottom: 12px;
+      font-size: 14px;
+    }
+    .msg { margin-bottom: 10px; line-height: 1.4; }
+    .msg .sender { color: #38bdf8; font-weight: 600; }
+    .msg .time { color: #64748b; font-size: 11px; margin-left: 6px; }
+    .sys-msg { color: var(--muted); font-style: italic; font-size: 13px; margin-bottom: 8px; }
+    .chat-input-row { display: flex; gap: 8px; }
+    @media (max-width: 840px) {
+      .container { grid-template-columns: 1fr; }
+      #chat-box { min-height: 240px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">Sync<span>Stream</span></div>
+    <div class="badge" id="viewerCount">Viewers: 1</div>
+  </header>
+
+  <div class="container">
+    <div class="card">
+      <div class="controls" id="hostControls">
+        <input type="file" id="videoFile" accept="video/*" />
+        <button onclick="copyInviteLink()">Copy Invite Link</button>
+      </div>
+      <video id="player" controls playsinline></video>
+      <div class="status-bar">
+        <span id="statusText">Initializing connection...</span>
+        <span id="roleBadge" style="font-weight:600; color:#38bdf8;"></span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3 style="margin: 0 0 12px 0; font-size: 16px;">Live Chat</h3>
+      <div id="chat-box"></div>
+      <div class="chat-input-row">
+        <input type="text" id="chatInput" placeholder="Write a message..." onkeypress="if(event.key==='Enter') sendMessage()" />
+        <button onclick="sendMessage()">Send</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const player = document.getElementById("player");
+    const videoFile = document.getElementById("videoFile");
+    const statusText = document.getElementById("statusText");
+    const roleBadge = document.getElementById("roleBadge");
+    const viewerCountEl = document.getElementById("viewerCount");
+    const chatBox = document.getElementById("chat-box");
+    const hostControls = document.getElementById("hostControls");
+
+    const urlParams = new URLSearchParams(window.location.search);
+    const hostIdParam = urlParams.get("room");
+    const isHost = !hostIdParam;
+
+    const username = prompt("Enter your display name:")?.trim() || (isHost ? "Host" : "Guest");
+    roleBadge.innerText = isHost ? "Role: Host" : "Role: Viewer";
+
+    let localStream = null;
+    let isSyncing = false;
+    const dataConnections = new Map(); // peerId -> DataConnection
+    const mediaCalls = new Map();      // peerId -> MediaConnection
+
+    // Initialize PeerJS using public signaling server
+    const peer = new Peer({
+      config: {
+        iceServers: [
+          { urls: "stun:stun.l.google.com:19302" },
+          { urls: "stun:stun1.l.google.com:19302" }
+        ]
+      }
+    });
+
+    peer.on("open", (myId) => {
+      if (isHost) {
+        const inviteUrl = `${window.location.origin}${window.location.pathname}?room=${myId}`;
+        window.history.replaceState({}, "", inviteUrl);
+        statusText.innerText = "Select a local video file to start streaming.";
+        addSystemMessage("Room created. Share the invite link with your friends.");
+      } else {
+        hostControls.style.display = "none";
+        statusText.innerText = "Connecting to host...";
+        connectToHost(hostIdParam);
+      }
+    });
+
+    peer.on("error", (err) => {
+      console.error(err);
+      statusText.innerText = `Connection error: ${err.type}`;
+    });
+
+    // ================= HOST LOGIC =================
+    if (isHost) {
+      videoFile.addEventListener("change", (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+
+        const fileURL = URL.createObjectURL(file);
+        player.src = fileURL;
+        statusText.innerText = `Loaded: ${file.name} — Press Play to stream.`;
+
+        player.onloadedmetadata = () => {
+          localStream = player.captureStream ? player.captureStream() : player.mozCaptureStream();
+          // Stream to any already connected viewers
+          dataConnections.forEach((_, peerId) => {
+            callViewerWithStream(peerId);
+          });
+        };
+      });
+
+      // Handle incoming data connection from a viewer
+      peer.on("connection", (conn) => {
+        setupDataConnection(conn);
+      });
+
+      player.onplay = () => {
+        if (!isSyncing) broadcastData({ type: "sync", action: "play" });
+      };
+
+      player.onpause = () => {
+        if (!isSyncing) broadcastData({ type: "sync", action: "pause" });
+      };
+    }
+
+    function callViewerWithStream(viewerId) {
+      if (!localStream) return;
+      if (mediaCalls.has(viewerId)) {
+        mediaCalls.get(viewerId).close();
+      }
+      const call = peer.call(viewerId, localStream);
+      mediaCalls.set(viewerId, call);
+    }
+
+    // ================= VIEWER LOGIC =================
+    function connectToHost(hostId) {
+      const conn = peer.connect(hostId, { metadata: { username } });
+      setupDataConnection(conn);
+
+      // Receive live video stream from host
+      peer.on("call", (call) => {
+        call.answer();
+        call.on("stream", (remoteStream) => {
+          if (player.srcObject !== remoteStream) {
+            player.srcObject = remoteStream;
+            statusText.innerText = "Connected — Streaming live from Host.";
+            player.play().catch(() => {
+              statusText.innerText = "Stream ready — Click Play on the video player.";
+            });
+          }
+        });
+      });
+    }
+
+    // ================= SHARED DATA & CHAT =================
+    function setupDataConnection(conn) {
+      conn.on("open", () => {
+        dataConnections.set(conn.peer, conn);
+        updateViewerCount();
+
+        if (isHost) {
+          const guestName = conn.metadata?.username || "Guest";
+          const joinNotice = `${guestName} joined the room.`;
+          addSystemMessage(joinNotice);
+          broadcastData({ type: "system", text: joinNotice }, conn.peer);
+
+          if (localStream) {
+            callViewerWithStream(conn.peer);
+          }
+        } else {
+          statusText.innerText = "Connected to room. Waiting for host to start video...";
+        }
+      });
+
+      conn.on("data", (data) => {
+        if (data.type === "chat") {
+          appendChatMessage(data.sender, data.text, data.time);
+          if (isHost) broadcastData(data, conn.peer); // Relay chat to other viewers
+        } else if (data.type === "system") {
+          addSystemMessage(data.text);
+        } else if (data.type === "sync" && !isHost) {
+          isSyncing = true;
+          if (data.action === "play") player.play().catch(() => {});
+          if (data.action === "pause") player.pause();
+          setTimeout(() => (isSyncing = false), 300);
+        } else if (data.type === "count" && !isHost) {
+          viewerCountEl.innerText = `Viewers: ${data.count}`;
+        }
+      });
+
+      conn.on("close", () => {
+        const leftName = conn.metadata?.username || "A viewer";
+        dataConnections.delete(conn.peer);
+        mediaCalls.delete(conn.peer);
+        updateViewerCount();
+
+        if (isHost) {
+          const leaveNotice = `${leftName} left the room.`;
+          addSystemMessage(leaveNotice);
+          broadcastData({ type: "system", text: leaveNotice });
+        } else {
+          statusText.innerText = "Host disconnected.";
+          addSystemMessage("Host ended the session.");
+        }
+      });
+    }
+
+    function broadcastData(payload, excludePeerId = null) {
+      dataConnections.forEach((conn, peerId) => {
+        if (conn.open && peerId !== excludePeerId) {
+          conn.send(payload);
+        }
+      });
+    }
+
+    function updateViewerCount() {
+      const total = dataConnections.size + 1;
+      viewerCountEl.innerText = `Viewers: ${total}`;
+      if (isHost) {
+        broadcastData({ type: "count", count: total });
+      }
+    }
+
+    function sendMessage() {
+      const input = document.getElementById("chatInput");
+      const text = input.value.trim();
+      if (!text) return;
+
+      const time = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const payload = { type: "chat", sender: username, text, time };
+
+      appendChatMessage(username, text, time);
+      broadcastData(payload);
+      input.value = "";
+    }
+
+    function appendChatMessage(sender, text, time) {
+      const div = document.createElement("div");
+      div.className = "msg";
+      div.innerHTML = `<span class="sender">${escapeHtml(sender)}</span><span class="time">${time}</span><div>${escapeHtml(text)}</div>`;
+      chatBox.appendChild(div);
+      chatBox.scrollTop = chatBox.scrollHeight;
+    }
+
+    function addSystemMessage(text) {
+      const div = document.createElement("div");
+      div.className = "sys-msg";
+      div.innerText = text;
+      chatBox.appendChild(div);
+      chatBox.scrollTop = chatBox.scrollHeight;
+    }
+
+    function copyInviteLink() {
+      navigator.clipboard.writeText(window.location.href).then(() => {
+        alert("Invite link copied to clipboard!");
+      });
+    }
+
+    function escapeHtml(str) {
+      return str.replace(/[&<>"']/g, (m) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[m]));
+    }
+  </script>
+</body>
+</html>
