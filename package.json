@@ -1,0 +1,21 @@
+{
+  "name": "watch-party-app",
+  "version": "1.0.0",
+  "description": "P2P Watch Party Video Streaming App with WebRTC and Socket.io",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "keywords": [
+    "watch-party",
+    "webrtc",
+    "socket.io",
+    "streaming",
+    "p2p"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "express": "^4.21.2",
+    "socket.io": "^4.8.1"
+  }
+}

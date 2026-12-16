@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WatchParty P2P Stream</title>
+  <script src="/socket.io/socket.io.js"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 20px; }
+    .container { max-width: 1100px; margin: auto; display: grid; grid-template-columns: 2fr 1fr; gap: 20px; }
+    .card { background: #1e293b; padding: 16px; border-radius: 12px; }
+    video { width: 100%; border-radius: 8px; background: #000; max-height: 520px; }
+    button, input { padding: 10px 14px; border-radius: 8px; border: none; font-size: 14px; }
+    button { background: #3b82f6; color: white; cursor: pointer; font-weight: 600; }
+    button:hover { background: #2563eb; }
+    input { background: #334155; color: white; width: 100%; box-sizing: border-box; }
+    .controls { display: flex; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; align-items: center; }
+    #chat-box { height: 360px; overflow-y: auto; background: #0f172a; padding: 10px; border-radius: 8px; margin-bottom: 10px; font-size: 14px; }
+    .msg { margin-bottom: 8px; }
+    .msg span { color: #38bdf8; font-weight: bold; }
+    @media (max-width: 768px) { .container { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="card">
+      <div class="controls">
+        <input type="file" id="videoFile" accept="video/*" style="max-width: 240px;" />
+        <button onclick="copyLink()">Copy Invite Link</button>
+        <span id="status" style="color: #94a3b8; font-size: 13px;">Select a video to host</span>
+      </div>
+      <video id="player" controls playsinline></video>
+    </div>
+
+    <div class="card">
+      <h3 style="margin-top:0;">Live Chat</h3>
+      <div id="chat-box"></div>
+      <div style="display:flex; gap:8px;">
+        <input type="text" id="chatInput" placeholder="Type a message..." onkeypress="if(event.key==='Enter') sendMsg()" />
+        <button onclick="sendMsg()">Send</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const socket = io();
+    const player = document.getElementById("player");
+    const videoFile = document.getElementById("videoFile");
+    const statusEl = document.getElementById("status");
+    const chatBox = document.getElementById("chat-box");
+
+    const urlParams = new URLSearchParams(window.location.search);
+    let roomId = urlParams.get("room");
+    let isHost = false;
+
+    if (!roomId) {
+      roomId = Math.random().toString(36).substring(2, 9);
+      window.history.replaceState({}, "", `?room=${roomId}`);
+      isHost = true;
+    }
+
+    const username = prompt("Apna naam likhein:") || (isHost ? "Host" : "Friend");
+    const peers = {};
+    let localStream = null;
+    let isSyncing = false;
+
+    const rtcConfig = {
+      iceServers: [{ urls: "stun:stun.l.google.com:19302" }]
+    };
+
+    socket.emit("join-room", { roomId, username, isHost });
+
+    if (!isHost) {
+      videoFile.style.display = "none";
+      statusEl.innerText = "Waiting for host to start video...";
+    }
+
+    videoFile.addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+
+      const fileURL = URL.createObjectURL(file);
+      player.src = fileURL;
+      statusEl.innerText = `Loaded: ${file.name} (Play dabakar stream start karein)`;
+
+      player.onloadedmetadata = () => {
+        localStream = player.captureStream ? player.captureStream() : player.mozCaptureStream();
+      };
+    });
+
+    socket.on("user-joined", async ({ userId, username: joinedName }) => {
+      addSystemMsg(`${joinedName} joined the room.`);
+      if (isHost && localStream) {
+        await createPeerConnection(userId, true);
+      }
+    });
+
+    async function createPeerConnection(targetId, createOffer) {
+      const pc = new RTCPeerConnection(rtcConfig);
+      peers[targetId] = pc;
+
+      if (localStream) {
+        localStream.getTracks().forEach((track) => pc.addTrack(track, localStream));
+      }
+
+      pc.onicecandidate = (e) => {
+        if (e.candidate) {
+          socket.emit("webrtc-ice-candidate", { targetId, candidate: e.candidate });
+        }
+      };
+
+      pc.ontrack = (e) => {
+        if (player.srcObject !== e.streams[0]) {
+          player.srcObject = e.streams[0];
+          statusEl.innerText = "Live streaming from Host!";
+        }
+      };
+
+      if (createOffer) {
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        socket.emit("webrtc-offer", { targetId, offer });
+      }
+
+      return pc;
+    }
+
+    socket.on("webrtc-offer", async ({ senderId, offer }) => {
+      const pc = await createPeerConnection(senderId, false);
+      await pc.setRemoteDescription(new RTCSessionDescription(offer));
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      socket.emit("webrtc-answer", { targetId: senderId, answer });
+    });
+
+    socket.on("webrtc-answer", async ({ senderId, answer }) => {
+      if (peers[senderId]) {
+        await peers[senderId].setRemoteDescription(new RTCSessionDescription(answer));
+      }
+    });
+
+    socket.on("webrtc-ice-candidate", async ({ senderId, candidate }) => {
+      if (peers[senderId]) {
+        await peers[senderId].addIceCandidate(new RTCIceCandidate(candidate));
+      }
+    });
+
+    player.onplay = () => {
+      if (isHost && !isSyncing) {
+        socket.emit("sync-video", { roomId, action: "play", currentTime: player.currentTime });
+      }
+    };
+
+    player.onpause = () => {
+      if (isHost && !isSyncing) {
+        socket.emit("sync-video", { roomId, action: "pause", currentTime: player.currentTime });
+      }
+    };
+
+    socket.on("sync-video", ({ action }) => {
+      isSyncing = true;
+      if (action === "play") player.play().catch(() => {});
+      if (action === "pause") player.pause();
+      setTimeout(() => (isSyncing = false), 300);
+    });
+
+    function sendMsg() {
+      const input = document.getElementById("chatInput");
+      if (!input.value.trim()) return;
+      socket.emit("chat-message", { roomId, message: input.value });
+      input.value = "";
+    }
+
+    socket.on("chat-message", ({ username, message, time }) => {
+      chatBox.innerHTML += `<div class="msg"><span>${username}</span> [${time}]: ${message}</div>`;
+      chatBox.scrollTop = chatBox.scrollHeight;
+    });
+
+    function addSystemMsg(text) {
+      chatBox.innerHTML += `<div class="msg" style="color:#94a3b8; font-style:italic;">${text}</div>`;
+    }
+
+    function copyLink() {
+      navigator.clipboard.writeText(window.location.href);
+      alert("Room link copied! Dost ko bhej dein.");
+    }
+  </script>
+</body>
+</html>
