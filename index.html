@@ -1,2 +1,521 @@
-pbpaste > index.html
-wc -l index.html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SyncStream — Movie Library & Watch Party</title>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <style>
+    :root {
+      --bg: #0b0f19;
+      --card: #131a2a;
+      --card-hover: #1a2338;
+      --border: #1e293b;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --success: #10b981;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      margin: 0;
+      padding: 20px;
+    }
+    header {
+      max-width: 1200px;
+      margin: 0 auto 20px auto;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .brand { font-size: 22px; font-weight: 700; letter-spacing: -0.5px; }
+    .brand span { color: var(--primary); }
+    .header-actions { display: flex; gap: 10px; align-items: center; }
+    .badge {
+      background: var(--card);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .container {
+      max-width: 1200px;
+      margin: auto;
+      display: grid;
+      grid-template-columns: 2.2fr 1fr;
+      gap: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      padding: 18px;
+      border-radius: 14px;
+      display: flex;
+      flex-direction: column;
+    }
+    .controls {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    video {
+      width: 100%;
+      border-radius: 10px;
+      background: #000;
+      max-height: 540px;
+      aspect-ratio: 16 / 9;
+    }
+    button, input[type="text"] {
+      padding: 10px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      font-size: 14px;
+    }
+    button {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: white;
+      cursor: pointer;
+      font-weight: 600;
+      white-space: nowrap;
+      transition: background 0.15s;
+    }
+    button:hover { background: var(--primary-hover); }
+    button.secondary {
+      background: #1e293b;
+      border-color: #334155;
+    }
+    button.secondary:hover { background: #334155; }
+    button.success {
+      background: var(--success);
+      border-color: var(--success);
+    }
+    input[type="text"] {
+      background: #0f172a;
+      color: var(--text);
+      flex: 1;
+      min-width: 180px;
+    }
+    .status-bar {
+      margin-top: 10px;
+      font-size: 13px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    #unmuteBtn {
+      display: none;
+      margin-bottom: 10px;
+    }
+    #chat-box {
+      flex: 1;
+      min-height: 360px;
+      max-height: 440px;
+      overflow-y: auto;
+      background: #0f172a;
+      border: 1px solid var(--border);
+      padding: 12px;
+      border-radius: 10px;
+      margin-bottom: 12px;
+      font-size: 14px;
+    }
+    .msg { margin-bottom: 10px; line-height: 1.4; }
+    .msg .sender { color: #38bdf8; font-weight: 600; }
+    .msg .time { color: #64748b; font-size: 11px; margin-left: 6px; }
+    .sys-msg { color: var(--muted); font-style: italic; font-size: 13px; margin-bottom: 8px; }
+    .chat-input-row { display: flex; gap: 8px; }
+
+    .library-section {
+      max-width: 1200px;
+      margin: 28px auto 0 auto;
+    }
+    .library-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 16px;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .library-header h2 { margin: 0; font-size: 18px; }
+    .movie-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      gap: 16px;
+    }
+    .movie-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 12px;
+      transition: transform 0.15s, background 0.15s;
+    }
+    .movie-card:hover {
+      background: var(--card-hover);
+      transform: translateY(-2px);
+    }
+    .movie-title {
+      font-weight: 600;
+      font-size: 15px;
+      word-break: break-word;
+      line-height: 1.4;
+    }
+    .movie-meta {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    @media (max-width: 840px) {
+      .container { grid-template-columns: 1fr; }
+      #chat-box { min-height: 220px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">Sync<span>Stream</span></div>
+    <div class="header-actions">
+      <div class="badge" id="viewerCount">Viewers: 1</div>
+      <button class="secondary" onclick="copyInviteLink()">Share Room Link</button>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="card">
+      <div class="controls" id="hostControls">
+        <input type="text" id="videoUrlInput" placeholder="Paste any direct .mp4 URL or pick a movie below..." />
+        <button onclick="loadFromInput()">Load URL</button>
+      </div>
+      <button id="unmuteBtn" class="success" onclick="unmuteVideo()">Tap to Unmute & Sync</button>
+      <video id="player" controls playsinline crossorigin="anonymous"></video>
+      <div class="status-bar">
+        <span id="statusText">Initializing room...</span>
+        <span id="roleBadge" style="font-weight:600; color:#38bdf8;"></span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3 style="margin: 0 0 12px 0; font-size: 16px;">Live Chat</h3>
+      <div id="chat-box"></div>
+      <div class="chat-input-row">
+        <input type="text" id="chatInput" placeholder="Write a message..." onkeypress="if(event.key==='Enter') sendMessage()" />
+        <button onclick="sendMessage()">Send</button>
+      </div>
+    </div>
+  </div>
+
+  <section class="library-section" id="librarySection">
+    <div class="library-header">
+      <h2>Available Movies</h2>
+      <div style="display:flex; gap:8px;">
+        <button class="secondary" onclick="fetchMovieLibrary()">Refresh List</button>
+        <a href="https://huggingface.co/datasets/Animesh07gupta/sync/tree/main" target="_blank" style="text-decoration:none;">
+          <button class="secondary">+ Upload Movie</button>
+        </a>
+      </div>
+    </div>
+    <div class="movie-grid" id="movieGrid">
+      <div class="badge">Loading movies from cloud storage...</div>
+    </div>
+  </section>
+
+  <script>
+    const HF_DATASET = "Animesh07gupta/sync";
+    const player = document.getElementById("player");
+    const videoUrlInput = document.getElementById("videoUrlInput");
+    const statusText = document.getElementById("statusText");
+    const roleBadge = document.getElementById("roleBadge");
+    const viewerCountEl = document.getElementById("viewerCount");
+    const chatBox = document.getElementById("chat-box");
+    const hostControls = document.getElementById("hostControls");
+    const unmuteBtn = document.getElementById("unmuteBtn");
+    const movieGrid = document.getElementById("movieGrid");
+    const librarySection = document.getElementById("librarySection");
+
+    const urlParams = new URLSearchParams(window.location.search);
+    const hostIdParam = urlParams.get("room");
+    const isHost = !hostIdParam;
+
+    const username = prompt("Enter your display name:")?.trim() || (isHost ? "Host" : "Guest");
+    roleBadge.innerText = isHost ? "Role: Host" : "Role: Viewer";
+
+    let currentVideoUrl = "";
+    let currentMovieTitle = "";
+    let isSyncing = false;
+    const dataConnections = new Map();
+
+    const peer = new Peer({
+      config: {
+        iceServers: [
+          { urls: "stun:stun.l.google.com:19302" },
+          { urls: "stun:stun1.l.google.com:19302" }
+        ]
+      }
+    });
+
+    peer.on("open", (myId) => {
+      if (isHost) {
+        const inviteUrl = `${window.location.origin}${window.location.pathname}?room=${myId}`;
+        window.history.replaceState({}, "", inviteUrl);
+        statusText.innerText = "Select a movie below or paste a video URL to start hosting.";
+        addSystemMessage("Room created. Share the room link with friends to watch together.");
+        fetchMovieLibrary();
+      } else {
+        hostControls.style.display = "none";
+        librarySection.style.display = "none";
+        player.muted = true;
+        statusText.innerText = "Connecting to host...";
+        connectToHost(hostIdParam);
+      }
+    });
+
+    peer.on("error", (err) => {
+      console.error(err);
+      statusText.innerText = `Connection error: ${err.type}`;
+    });
+
+    async function fetchMovieLibrary() {
+      movieGrid.innerHTML = `<div class="badge">Loading movies...</div>`;
+      try {
+        const res = await fetch(`https://huggingface.co/api/datasets/${HF_DATASET}`);
+        if (!res.ok) throw new Error("Failed to fetch dataset");
+        const data = await res.json();
+
+        const videoFiles = (data.siblings || []).filter((file) =>
+          /\.(mp4|mkv|webm|mov)$/i.test(file.rfilename)
+        );
+
+        if (videoFiles.length === 0) {
+          movieGrid.innerHTML = `<div class="badge">No movies uploaded yet. Click "+ Upload Movie" to add one.</div>`;
+          return;
+        }
+
+        movieGrid.innerHTML = "";
+        videoFiles.forEach((file) => {
+          const cleanName = file.rfilename.replace(/\.[^/.]+$/, "").replace(/[_-]+/g, " ");
+          const streamUrl = `https://huggingface.co/datasets/${HF_DATASET}/resolve/main/${encodeURIComponent(file.rfilename)}`;
+
+          const card = document.createElement("div");
+          card.className = "movie-card";
+          card.innerHTML = `
+            <div>
+              <div class="movie-title">${escapeHtml(cleanName)}</div>
+              <div class="movie-meta" style="margin-top:4px;">Cloud HD Stream</div>
+            </div>
+            <button onclick="startMovieStream('${streamUrl}', '${escapeHtml(cleanName)}')">Stream & Host</button>
+          `;
+          movieGrid.appendChild(card);
+        });
+      } catch (err) {
+        console.error(err);
+        movieGrid.innerHTML = `<div class="badge">Unable to load library. Make sure the dataset is public.</div>`;
+      }
+    }
+
+    function loadFromInput() {
+      const url = videoUrlInput.value.trim();
+      if (!url) {
+        alert("Please paste a direct video URL first.");
+        return;
+      }
+      startMovieStream(url, "Custom Video");
+    }
+
+    function startMovieStream(url, title) {
+      currentVideoUrl = url;
+      currentMovieTitle = title;
+      videoUrlInput.value = url;
+      player.src = currentVideoUrl;
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      statusText.innerText = `Loaded: ${title} — Press Play to stream.`;
+      broadcastData({ type: "load-video", url: currentVideoUrl, title, time: 0, paused: true });
+    }
+
+    if (isHost) {
+      peer.on("connection", (conn) => {
+        setupDataConnection(conn);
+      });
+
+      player.onplay = () => {
+        if (!isSyncing) {
+          broadcastData({ type: "sync", action: "play", time: player.currentTime });
+        }
+      };
+
+      player.onpause = () => {
+        if (!isSyncing) {
+          broadcastData({ type: "sync", action: "pause", time: player.currentTime });
+        }
+      };
+
+      player.onseeked = () => {
+        if (!isSyncing) {
+          broadcastData({
+            type: "sync",
+            action: player.paused ? "pause" : "play",
+            time: player.currentTime
+          });
+        }
+      };
+    }
+
+    function connectToHost(hostId) {
+      const conn = peer.connect(hostId, { metadata: { username }, reliable: true });
+      setupDataConnection(conn);
+    }
+
+    function unmuteVideo() {
+      player.muted = false;
+      player.play().catch(() => {});
+      unmuteBtn.style.display = "none";
+    }
+
+    function setupDataConnection(conn) {
+      conn.on("open", () => {
+        dataConnections.set(conn.peer, conn);
+        updateViewerCount();
+
+        if (isHost) {
+          const guestName = conn.metadata?.username || "Guest";
+          const joinNotice = `${guestName} joined the room.`;
+          addSystemMessage(joinNotice);
+          broadcastData({ type: "system", text: joinNotice }, conn.peer);
+
+          if (currentVideoUrl) {
+            conn.send({
+              type: "load-video",
+              url: currentVideoUrl,
+              title: currentMovieTitle,
+              time: player.currentTime,
+              paused: player.paused
+            });
+          }
+        } else {
+          statusText.innerText = "Connected to room. Waiting for host to select a movie...";
+        }
+      });
+
+      conn.on("data", (data) => {
+        if (data.type === "chat") {
+          appendChatMessage(data.sender, data.text, data.time);
+          if (isHost) broadcastData(data, conn.peer);
+        } else if (data.type === "system") {
+          addSystemMessage(data.text);
+        } else if (data.type === "load-video" && !isHost) {
+          isSyncing = true;
+          player.src = data.url;
+          player.currentTime = data.time || 0;
+          unmuteBtn.style.display = "inline-block";
+          statusText.innerText = `Loaded: ${data.title || "Movie"} — Tap the green button to unmute.`;
+          if (!data.paused) {
+            player.play().catch(() => {});
+          }
+          setTimeout(() => (isSyncing = false), 400);
+        } else if (data.type === "sync" && !isHost) {
+          isSyncing = true;
+          if (Math.abs(player.currentTime - data.time) > 1.2) {
+            player.currentTime = data.time;
+          }
+          if (data.action === "play") {
+            player.play().catch(() => {});
+            statusText.innerText = "Playing in sync with Host.";
+          } else if (data.action === "pause") {
+            player.pause();
+            statusText.innerText = "Paused by Host.";
+          }
+          setTimeout(() => (isSyncing = false), 400);
+        } else if (data.type === "count" && !isHost) {
+          viewerCountEl.innerText = `Viewers: ${data.count}`;
+        }
+      });
+
+      conn.on("close", () => {
+        const leftName = conn.metadata?.username || "A viewer";
+        dataConnections.delete(conn.peer);
+        updateViewerCount();
+
+        if (isHost) {
+          const leaveNotice = `${leftName} left the room.`;
+          addSystemMessage(leaveNotice);
+          broadcastData({ type: "system", text: leaveNotice });
+        } else {
+          statusText.innerText = "Host disconnected.";
+          addSystemMessage("Host ended the session.");
+        }
+      });
+    }
+
+    function broadcastData(payload, excludePeerId = null) {
+      dataConnections.forEach((conn, peerId) => {
+        if (conn.open && peerId !== excludePeerId) {
+          conn.send(payload);
+        }
+      });
+    }
+
+    function updateViewerCount() {
+      const total = dataConnections.size + 1;
+      viewerCountEl.innerText = `Viewers: ${total}`;
+      if (isHost) {
+        broadcastData({ type: "count", count: total });
+      }
+    }
+
+    function sendMessage() {
+      const input = document.getElementById("chatInput");
+      const text = input.value.trim();
+      if (!text) return;
+
+      const time = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const payload = { type: "chat", sender: username, text, time };
+
+      appendChatMessage(username, text, time);
+      broadcastData(payload);
+      input.value = "";
+    }
+
+    function appendChatMessage(sender, text, time) {
+      const div = document.createElement("div");
+      div.className = "msg";
+      div.innerHTML = `<span class="sender">${escapeHtml(sender)}</span><span class="time">${time}</span><div>${escapeHtml(text)}</div>`;
+      chatBox.appendChild(div);
+      chatBox.scrollTop = chatBox.scrollHeight;
+    }
+
+    function addSystemMessage(text) {
+      const div = document.createElement("div");
+      div.className = "sys-msg";
+      div.innerText = text;
+      chatBox.appendChild(div);
+      chatBox.scrollTop = chatBox.scrollHeight;
+    }
+
+    function copyInviteLink() {
+      navigator.clipboard.writeText(window.location.href).then(() => {
+        alert("Room link copied! Share it with your friends.");
+      });
+    }
+
+    function escapeHtml(str) {
+      return str.replace(/[&<>"']/g, (m) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[m]));
+    }
+  </script>
+</body>
+</html>
