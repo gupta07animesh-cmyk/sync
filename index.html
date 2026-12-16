@@ -67,6 +67,13 @@
       flex-wrap: wrap;
       align-items: center;
     }
+    .seek-controls {
+      display: flex;
+      gap: 8px;
+      margin-top: 12px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
     video {
       width: 100%;
       border-radius: 10px;
@@ -203,6 +210,11 @@
       </div>
       <button id="unmuteBtn" class="success" onclick="unmuteVideo()">Tap to Unmute & Sync</button>
       <video id="player" controls playsinline crossorigin="anonymous"></video>
+      <div class="seek-controls" id="seekControls">
+        <button class="secondary" onclick="skipTime(-5)">⏪ -5s</button>
+        <button class="secondary" onclick="skipTime(5)">+5s ⏩</button>
+        <span style="font-size:12px; color:var(--muted);">Tip: Use Left / Right arrow keys to seek 5s</span>
+      </div>
       <div class="status-bar">
         <span id="statusText">Initializing room...</span>
         <span id="roleBadge" style="font-weight:600; color:#38bdf8;"></span>
@@ -243,6 +255,7 @@
     const viewerCountEl = document.getElementById("viewerCount");
     const chatBox = document.getElementById("chat-box");
     const hostControls = document.getElementById("hostControls");
+    const seekControls = document.getElementById("seekControls");
     const unmuteBtn = document.getElementById("unmuteBtn");
     const movieGrid = document.getElementById("movieGrid");
     const librarySection = document.getElementById("librarySection");
@@ -277,6 +290,7 @@
         fetchMovieLibrary();
       } else {
         hostControls.style.display = "none";
+        seekControls.style.display = "none";
         librarySection.style.display = "none";
         player.muted = true;
         statusText.innerText = "Connecting to host...";
@@ -287,6 +301,28 @@
     peer.on("error", (err) => {
       console.error(err);
       statusText.innerText = `Connection error: ${err.type}`;
+    });
+
+    function skipTime(seconds) {
+      if (!isHost || !player.src) return;
+      const newTime = Math.max(0, Math.min(player.duration || Infinity, player.currentTime + seconds));
+      player.currentTime = newTime;
+      broadcastData({
+        type: "sync",
+        action: player.paused ? "pause" : "play",
+        time: newTime
+      });
+    }
+
+    document.addEventListener("keydown", (e) => {
+      if (!isHost || document.activeElement.tagName === "INPUT") return;
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        skipTime(-5);
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        skipTime(5);
+      }
     });
 
     async function fetchMovieLibrary() {
@@ -512,7 +548,7 @@
     }
 
     function escapeHtml(str) {
-      return str.replace(/[&<>"']/g, (m) => ({
+      return String(str).replace(/[&<>"']/g, (m) => ({
         "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
       }[m]));
     }
