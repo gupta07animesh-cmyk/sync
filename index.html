@@ -333,7 +333,9 @@
         const data = await res.json();
 
         const videoFiles = (data.siblings || []).filter((file) =>
-          /\.(mp4|mkv|webm|mov)$/i.test(file.rfilename)
+          file.rfilename !== ".gitattributes" &&
+          file.rfilename !== "README.md" &&
+          !file.rfilename.startsWith(".")
         );
 
         if (videoFiles.length === 0) {
@@ -343,7 +345,10 @@
 
         movieGrid.innerHTML = "";
         videoFiles.forEach((file) => {
-          const cleanName = file.rfilename.replace(/\.[^/.]+$/, "").replace(/[_-]+/g, " ");
+          const cleanName = file.rfilename
+            .replace(/\.(mp4|mkv|webm|mov)$/i, "")
+            .replace(/[._-]+/g, " ")
+            .trim();
           const streamUrl = `https://huggingface.co/datasets/${HF_DATASET}/resolve/main/${encodeURIComponent(file.rfilename)}`;
 
           const card = document.createElement("div");
@@ -353,8 +358,11 @@
               <div class="movie-title">${escapeHtml(cleanName)}</div>
               <div class="movie-meta" style="margin-top:4px;">Cloud HD Stream</div>
             </div>
-            <button onclick="startMovieStream('${streamUrl}', '${escapeHtml(cleanName)}')">Stream & Host</button>
+            <button>Stream & Host</button>
           `;
+          card.querySelector("button").addEventListener("click", () => {
+            startMovieStream(streamUrl, cleanName);
+          });
           movieGrid.appendChild(card);
         });
       } catch (err) {
